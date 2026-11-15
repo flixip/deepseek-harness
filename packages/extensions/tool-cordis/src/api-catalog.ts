@@ -3757,6 +3757,27 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['{RemoteError} `gateway/bad-request` for an empty id, otherwise `gateway/internal`.'],
       },
       {
+        signature: '@Remote({ name: \'compact\', resources: { session: (childSessionId: SessionId) => childSessionId } }) async compact(childSessionId: SessionId, signal: AbortSignal): Promise<SubagentCompactReceipt>',
+        description: 'Compact one child\'s durable history by running the child composition\'s `/compact` command. A resident child is compacted in place; a cold continuable child is restored under its live tree root first, so the operation occupies one capacity slot afterwards. A child inside an open turn is refused because compaction needs an idle Agent. Retirement is unaffected: this reads and replaces the child\'s own surface only.',
+        parameters: [{ name: 'childSessionId', description: 'durable continuable subagent session id.' }, { name: 'signal', description: 'cancellation forwarded to restoration and the command.' }],
+        returns: 'whether a summary replaced part of the child\'s history.',
+        throws: ['{RemoteError} `subagent/compaction-unavailable` when the child\'s composition composes no `/compact` command, `subagent/child-running` for a child in an open turn, `subagent/not-resumable` for a child that cannot be restored, or `subagent/compaction-failed` for a command refusal.'],
+      },
+      {
+        signature: 'async compactChild(childSessionId: SessionId, signal: AbortSignal): Promise<SubagentCompactReceipt>',
+        description: 'Compact one child\'s history without a delivery, restoring a cold child first.\n\nThe child\'s own composed `/compact` command performs the compaction, so the child Session records the same command lifecycle a root Session records and the client renders the running card, the correlated checkpoint, and the settlement from that log. The child preset therefore owns which compaction backend and policy apply, and a composition without the command is refused instead of silently using another backend.',
+        parameters: [{ name: 'childSessionId', description: 'durable continuable subagent session id.' }, { name: 'signal', description: 'cancellation forwarded to restoration and the command.' }],
+        returns: 'whether a summary replaced part of the child\'s history.',
+        throws: ['{SubagentError} `CHILD_RUNNING` for a child inside a turn, `COMPACTION_UNAVAILABLE` without a composed `/compact` command, or `COMPACTION_FAILED` when the command settles as an error; restoration failures keep their own codes.'],
+      },
+      {
+        signature: '@Remote({ name: \'setRetired\', resources: { session: request => request.parentSessionId } }) setRetired(request: SubagentRetireRequest): SubagentRetireReceipt',
+        description: 'Remote face of catalog retirement: hide or restore one direct child in its parent\'s catalog listing without touching membership or the child Session. The parent must be loaded because only a live Session can append; a child inside an open turn is refused so running work stays visible.',
+        parameters: [{ name: 'request', description: 'live parent Session, direct child, and requested visibility.' }],
+        returns: 'the applied visibility.',
+        throws: ['{RemoteError} `gateway/bad-request`, `subagent/parent-inactive`, `subagent/not-a-child`, `subagent/child-running`, `subagent/delivery-unavailable`, or `gateway/internal`.'],
+      },
+      {
         signature: 'registerProvider(provider: SubagentProvider): () => void',
         description: 'Register a provider under its name. Registration is effect-scoped and HMR safe; removing a provider blocks new starts but does not revoke runs that were already returned to their holders. Providers without either execution method are rejected with UNSUPPORTED_CAPABILITY before registration.',
         parameters: [{ name: 'provider', description: 'the trusted provider implementation.' }],
@@ -9236,6 +9257,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SubagentCatalogRow = {\n    readonly id: SessionId;\n    readonly activity: \'running\' | \'inactive\';\n} & KnownSubagentCatalogFields;',
   },
   {
+    name: 'SubagentCompactReceipt',
+    declaration: 'export interface SubagentCompactReceipt {\n    readonly compacted: boolean;\n}',
+  },
+  {
     name: 'SubagentDelivery',
     declaration: 'export type SubagentDelivery = \'queue\' | \'steer\';',
   },
@@ -9278,6 +9303,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SubagentResult',
     declaration: 'export interface SubagentResult {\n    readonly output: readonly ContentBlock[];\n    readonly structured?: unknown;\n    readonly diagnostic?: string;\n    readonly stopReason: SubagentStopReason;\n}',
+  },
+  {
+    name: 'SubagentRetireReceipt',
+    declaration: 'export interface SubagentRetireReceipt {\n    readonly retired: boolean;\n}',
+  },
+  {
+    name: 'SubagentRetireRequest',
+    declaration: 'export interface SubagentRetireRequest {\n    readonly parentSessionId: SessionId;\n    readonly childSessionId: SessionId;\n    readonly retired: boolean;\n}',
   },
   {
     name: 'SubagentRun',

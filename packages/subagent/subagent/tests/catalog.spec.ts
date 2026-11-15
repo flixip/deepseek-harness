@@ -13,9 +13,11 @@ import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import {
   catalogNames,
   establishExternalCatalogChild,
+  setCatalogChildRetired,
   subagentCatalogProjectionDefinition,
+  subagentRetirementProjectionDefinition,
 } from '../src/catalog.ts'
-import type { SubagentCatalogState } from '../src/catalog.ts'
+import type { SubagentCatalogState, SubagentRetirementState } from '../src/catalog.ts'
 
 const header: SessionHeader = {
   version: SESSION_FORMAT_VERSION,
@@ -50,6 +52,29 @@ function fact(
       ...descriptor,
     },
   }
+}
+
+function retirement(
+  seq: number,
+  childId: string,
+  retired: boolean,
+): SessionEvent<'subagent/retirement'> {
+  return {
+    type: 'subagent/retirement',
+    seq: SessionSeq(seq),
+    time: 0,
+    data: { version: 0, childId: SessionId(childId), retired },
+  }
+}
+
+/** Fold retirement facts as the registry does, with an optional inherited fork prefix length. */
+function foldRetirement(
+  events: readonly SessionEvent[],
+  inheritedEventCount = 0,
+): SubagentRetirementState {
+  let state = subagentRetirementProjectionDefinition.init(header, SessionLogOffset(inheritedEventCount))
+  for (const event of events) state = subagentRetirementProjectionDefinition.apply(state, event)
+  return state
 }
 
 describe('subagent catalog projection', () => {
@@ -305,3 +330,85 @@ describe('named catalog membership', () => {
     expect(catalogNames(view)).toEqual(new Set(['reviewer', 'auditor']))
   })
 })
+
+describe('subagent retirement projection', () => {
+  it('hides a retired child and restores it with the opposite fact', () => {
+    const hide = retirement(0, 'child', true)
+    expect(subagentRetirementProjectionDefinition.wire.view(foldRetirement([hide])))
+      .toEqual([SessionId('child')])
+    expect(subagentRetirementProjectionDefinition.wire.view(foldRetirement([hide, retirement(1, 'child', false)])))
+      .toEqual([])
+    expect(subagentRetirementProjectionDefinition.wire.view(foldRetirement([retirement(0, 'child', false)])))
+      .toEqual([])
+    const state = foldRetirement([hide])
+    expect(subagentRetirementProjectionDefinition.stateSchema.parse(JSON.parse(JSON.stringify(state))))
+      .toEqual(state)
+    expect(subagentRetirementProjectionDefinition.wire.viewSchema.parse(['child']))
+      .toEqual([SessionId('child')])
+    expect(subagentRetirementProjectionDefinition.stateVersion).toBe(1)
+  })
+
+  it('orders two children by the toggle that last retired each', () => {
+    const events = [
+      retirement(0, 'alpha', true),
+      retirement(1, 'beta', true),
+      retirement(2, 'alpha', false),
+      retirement(3, 'alpha', true),
+    ]
+    expect(subagentRetirementProjectionDefinition.wire.view(foldRetirement(events)))
+      .toEqual([SessionId('beta'), SessionId('alpha')])
+  })
+
+  it('ignores facts below the inherited count and unrelated events', () => {
+    const initial = subagentRetirementProjectionDefinition.init(header, SessionLogOffset(2))
+    expect(subagentRetirementProjectionDefinition.apply(initial, retirement(1, 'inherited', true)))
+      .toBe(initial)
+    expect(subagentRetirementProjectionDefinition.apply(initial, {
+      type: 'turn/start', seq: SessionSeq(2), time: 0, data: { turn: 1 },
+    })).toBe(initial)
+  })
+
+  it('ignores retirement facts inherited from a forked ancestor', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.sessionProjections.register(subagentRetirementProjectionDefinition)
+      const ancestor = ctx.sessions.create(SessionId('retirement-ancestor'))
+      ancestor.append('turn/start', { turn: 1 })
+      setCatalogChildRetired(ancestor, SessionId('inherited-child'), true)
+      ancestor.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      const fork = ctx.sessions.fork(ancestor, undefined, SessionId('retirement-fork'))
+
+      expect(ctx.sessionProjections.snapshot(fork, ['subagentRetirement']).values.subagentRetirement)
+        .toEqual([])
+      setCatalogChildRetired(fork, SessionId('own-child'), true)
+      expect(ctx.sessionProjections.snapshot(fork, ['subagentRetirement']).values.subagentRetirement)
+        .toEqual([SessionId('own-child')])
+      expect(ctx.sessionProjections.snapshot(ancestor, ['subagentRetirement']).values.subagentRetirement)
+        .toEqual([SessionId('inherited-child')])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('appends one durable retirement fact per toggle', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionStore)
+      const parent = ctx.sessions.create(header.id)
+      setCatalogChildRetired(parent, SessionId('child'), true)
+      setCatalogChildRetired(parent, SessionId('child'), false)
+      const events = parent.snapshotEvents()
+      expect(events.map(event => event.seq)).toEqual([SessionSeq(0), SessionSeq(1)])
+      expect(events.map(event => event.type)).toEqual(['subagent/retirement', 'subagent/retirement'])
+      expect(events.map(event => event.data)).toEqual([
+        { version: 0, childId: SessionId('child'), retired: true },
+        { version: 0, childId: SessionId('child'), retired: false },
+      ])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
+

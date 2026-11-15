@@ -64,6 +64,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:subagent/catalog` | event | `d49164d37eab0f0f70fa787c65d887abbea869c010ccb103d717fab3519c3a41` | [`{ type: "subagent/catalog" }`](#persistence-type-sha256-d49164d37eab0f0f70fa787c65d887abbea869c010ccb103d717fab3519c3a41) |
 | `event:subagent/descriptor` | event | `b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5` | [`{ type: "subagent/descriptor" }`](#persistence-type-sha256-b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5) |
 | `event:subagent/model-selection-policy` | event | `a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc` | [`{ type: "subagent/model-selection-policy" }`](#persistence-type-sha256-a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc) |
+| `event:subagent/retirement` | event | `69e823a088c2ab256c463daa6ce02f6b5424738dd97b5c8dd96308e2850e8d5f` | [`{ type: "subagent/retirement" }`](#persistence-type-sha256-69e823a088c2ab256c463daa6ce02f6b5424738dd97b5c8dd96308e2850e8d5f) |
 | `event:system/message` | event | `69081694be231d56fd9580ba14645fd5e35373202605d5c5c841a9435b5fa3b1` | [`{ type: "system/message" }`](#persistence-type-sha256-69081694be231d56fd9580ba14645fd5e35373202605d5c5c841a9435b5fa3b1) |
 | `event:team/member` | event | `4fb59762612c3e3ac3a3bd4f84c9c148d3c3893bd422ba2b201cc039fabd49bc` | [`{ type: "team/member" }`](#persistence-type-sha256-4fb59762612c3e3ac3a3bd4f84c9c148d3c3893bd422ba2b201cc039fabd49bc) |
 | `event:team/message/delivered` | event | `48f9c19417a1abbedfa59f4667bba36b93ac2db407adf5e84cb3ba0de30942cb` | [`{ type: "team/message/delivered" }`](#persistence-type-sha256-48f9c19417a1abbedfa59f4667bba36b93ac2db407adf5e84cb3ba0de30942cb) |
@@ -975,6 +976,20 @@ Source: [`packages/subagent/subagent/src/descriptor.ts:38`](../packages/subagent
 ```
 
 Source: [`packages/subagent/tool-subagent/src/model-selection-state.ts:17`](../packages/subagent/tool-subagent/src/model-selection-state.ts)
+
+<a id="subagentretirement--log-only"></a>
+
+#### `subagent/retirement` — log-only
+
+```ts persistence-catalog
+/**
+ * One child's catalog-listing visibility, last fact wins.
+ * @param data - the toggled child and its requested visibility.
+ */
+'subagent/retirement': SubagentRetirementEvent
+```
+
+Source: [`packages/subagent/subagent/src/catalog.ts:57`](../packages/subagent/subagent/src/catalog.ts)
 
 ### `system/*`
 
@@ -2661,6 +2676,14 @@ SHA-256: `5ebce1317eacd2c148456627a09668e927ee15c204f0643f5ea76b46b54a2647`
 SHA-256: `0a8a062bc9c3c0d97fd97742262f2ea53dd32297f834e81114870d38ac3dc6da`
 
 `"subagent/model-selection-policy"`
+
+<a id="persistence-type-sha256-2e55bb9adeee0e4900d25996bad69b1b2bfded36de8ca4fb603c13d79b52600b"></a>
+
+### `"subagent/retirement"`
+
+SHA-256: `2e55bb9adeee0e4900d25996bad69b1b2bfded36de8ca4fb603c13d79b52600b`
+
+`"subagent/retirement"`
 
 <a id="persistence-type-sha256-511801b0a6470d98566e8385d3dffddb2b67f79fcf73ed6056f46c3cc0a245a7"></a>
 
@@ -4929,6 +4952,24 @@ One of:
 
 - [`ContinuableSubagentDescriptorData`](#persistence-type-sha256-6487b10ba7542f3c447b1e41a1c6a590b7bfafe0b9b66b49f34028da85bb970f)
 - [`OneShotSubagentDescriptorData`](#persistence-type-sha256-5f758f3de5f00c18968a7c6d347083aac5c9ae13f6a79c78f6611b23c4973564)
+
+<a id="persistence-type-sha256-8a35d119739821d9991e03f73d048bdff92e99de539feb569cbb6ef9475ade55"></a>
+
+<a id="persistence-type-packagessubagentsubagentsrccatalogtssubagentretirementevent"></a>
+
+<a id="persistence-type-subagentretirementevent"></a>
+
+### `SubagentRetirementEvent`
+
+SHA-256: `8a35d119739821d9991e03f73d048bdff92e99de539feb569cbb6ef9475ade55`
+
+Sources: [`packages/subagent/subagent/src/catalog.ts:135`](../packages/subagent/subagent/src/catalog.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `childId` | required | `string` |
+| `retired` | required | `boolean` |
+| `version` | required | `0` |
 
 <a id="persistence-type-sha256-848639f8787f035b480ec53cb5686850897c5e8006d87ca231cd8a9ee8634936"></a>
 
@@ -8969,6 +9010,22 @@ SHA-256: `a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc`
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"subagent/model-selection-policy"` |
+
+<a id="persistence-type-sha256-69e823a088c2ab256c463daa6ce02f6b5424738dd97b5c8dd96308e2850e8d5f"></a>
+
+<a id="persistence-type-eventsubagentretirement"></a>
+
+### `{ type: "subagent/retirement" }`
+
+SHA-256: `69e823a088c2ab256c463daa6ce02f6b5424738dd97b5c8dd96308e2850e8d5f`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`SubagentRetirementEvent`](#persistence-type-sha256-8a35d119739821d9991e03f73d048bdff92e99de539feb569cbb6ef9475ade55) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"subagent/retirement"` |
 
 <a id="persistence-type-sha256-69081694be231d56fd9580ba14645fd5e35373202605d5c5c841a9435b5fa3b1"></a>
 

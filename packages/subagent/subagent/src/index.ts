@@ -32,6 +32,7 @@ import type { Volatile } from '@deepseek-ai/cordis'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-working-directory'
+import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
@@ -43,13 +44,16 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { Remote, RemoteError, TypertRemoteService, principalOf, type Principal } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  rejectPrompt, validateControlRequest,
+  rejectCompaction, rejectPrompt, rejectRetirement, validateControlRequest,
 } from './control.ts'
 import type {
   SubagentInterruptReceipt,
   SubagentPromptReceipt,
   SubagentPromptRequest,
   SubagentPromptRequestId,
+  SubagentCompactReceipt,
+  SubagentRetireReceipt,
+  SubagentRetireRequest,
 } from './control-types.ts'
 import type {
   SubagentCapabilities,
@@ -71,7 +75,8 @@ import SubagentManager from './manager.ts'
 import { listDescendants as listSubagentDescendants, resolveAgentPath } from './list-children.ts'
 import type { SubagentDescendantListEntry } from './list-children.ts'
 import { subagentIdentityProjectionDefinition, subagentTimingProjectionDefinition } from './projection.ts'
-import { subagentCatalogProjectionDefinition } from './catalog.ts'
+import { subagentCatalogProjectionDefinition, subagentRetirementProjectionDefinition } from './catalog.ts'
+import { setChildRetired } from './retire.ts'
 import { ROOT_AGENT_NAME } from './names.ts'
 
 export type {} from './catalog.ts'
@@ -214,6 +219,7 @@ export class SubagentRuntime extends TypertRemoteService {
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
     const catalogProjection = await ctx.sessionProjections.register(subagentCatalogProjectionDefinition)
+    await ctx.sessionProjections.register(subagentRetirementProjectionDefinition)
     await ctx.sessionProjections.register(subagentTimingProjectionDefinition)
     const identityProjection = await ctx.sessionProjections.register(subagentIdentityProjectionDefinition)
     if (ctx.fiber.uid === null) return
@@ -509,6 +515,102 @@ export class SubagentRuntime extends TypertRemoteService {
       throw new RemoteError('gateway/internal', 'subagent interrupt failed', {}, { cause: error })
     }
     return { accepted: true }
+  }
+
+  /**
+   * Compact one child's durable history by running the child composition's
+   * `/compact` command. A resident child is compacted in place; a cold
+   * continuable child is restored under its live tree root first, so the
+   * operation occupies one capacity slot afterwards. A child inside an open turn
+   * is refused because compaction needs an idle Agent. Retirement is unaffected:
+   * this reads and replaces the child's own surface only.
+   * @param childSessionId - durable continuable subagent session id.
+   * @param signal - cancellation forwarded to restoration and the command.
+   * @returns whether a summary replaced part of the child's history.
+   * @throws {RemoteError} `subagent/compaction-unavailable` when the child's
+   *   composition composes no `/compact` command, `subagent/child-running` for a
+   *   child in an open turn, `subagent/not-resumable` for a child that cannot be
+   *   restored, or `subagent/compaction-failed` for a command refusal.
+   */
+  @Remote({ name: 'compact', resources: { session: (childSessionId: SessionId) => childSessionId } })
+  async compact(childSessionId: SessionId, signal: AbortSignal): Promise<SubagentCompactReceipt> {
+    validateControlRequest('subagent.compact', { childSessionId })
+    try {
+      return await this.compactChild(childSessionId, signal)
+    } catch (error: unknown) {
+      throw rejectCompaction(error, childSessionId)
+    }
+  }
+
+  /**
+   * Compact one child's history without a delivery, restoring a cold child first.
+   *
+   * The child's own composed `/compact` command performs the compaction, so the
+   * child Session records the same command lifecycle a root Session records and
+   * the client renders the running card, the correlated checkpoint, and the
+   * settlement from that log. The child preset therefore owns which compaction
+   * backend and policy apply, and a composition without the command is refused
+   * instead of silently using another backend.
+   * @param childSessionId - durable continuable subagent session id.
+   * @param signal - cancellation forwarded to restoration and the command.
+   * @returns whether a summary replaced part of the child's history.
+   * @throws {SubagentError} `CHILD_RUNNING` for a child inside a turn,
+   *   `COMPACTION_UNAVAILABLE` without a composed `/compact` command, or
+   *   `COMPACTION_FAILED` when the command settles as an error; restoration
+   *   failures keep their own codes.
+   */
+  async compactChild(childSessionId: SessionId, signal: AbortSignal): Promise<SubagentCompactReceipt> {
+    const agent = await this.requireManager().agentForMaintenance(childSessionId, signal)
+    if (agent.status !== 'idle') {
+      throw new SubagentError(
+        `subagent "${childSessionId}" is running; compaction requires an idle child`,
+        'CHILD_RUNNING',
+      )
+    }
+    // The caller addresses one Agent directly, so the Host catalog resolves the
+    // command even though Remote consumers cannot look up subagent Sessions.
+    const commands = this.ctx.get('commands')
+    if (commands === undefined || commands.find(agent, 'compact') === undefined) {
+      throw new SubagentError(
+        'subagent compaction requires a composed "/compact" command for the child',
+        'COMPACTION_UNAVAILABLE',
+      )
+    }
+    const execution = await commands.execute(agent, '/compact', [], signal)
+    if (execution === undefined) {
+      throw new SubagentError(
+        'subagent compaction requires a composed "/compact" command for the child',
+        'COMPACTION_UNAVAILABLE',
+      )
+    }
+    if (execution.result.kind === 'error') {
+      throw new SubagentError(execution.result.text, 'COMPACTION_FAILED')
+    }
+    // Only a real replacement cites its summary event; "nothing to compact"
+    // settles as a plain success.
+    return { compacted: execution.result.sourceEventSeq !== undefined }
+  }
+
+  /**
+   * Remote face of catalog retirement: hide or restore one direct child in its
+   * parent's catalog listing without touching membership or the child Session.
+   * The parent must be loaded because only a live Session can append; a child
+   * inside an open turn is refused so running work stays visible.
+   * @param request - live parent Session, direct child, and requested visibility.
+   * @returns the applied visibility.
+   * @throws {RemoteError} `gateway/bad-request`, `subagent/parent-inactive`,
+   *   `subagent/not-a-child`, `subagent/child-running`,
+   *   `subagent/delivery-unavailable`, or `gateway/internal`.
+   */
+  @Remote({ name: 'setRetired', resources: { session: request => request.parentSessionId } })
+  setRetired(request: SubagentRetireRequest): SubagentRetireReceipt {
+    validateControlRequest('subagent.setRetired', request)
+    try {
+      setChildRetired(this.ctx, request)
+    } catch (error: unknown) {
+      rejectRetirement(error, request)
+    }
+    return { retired: request.retired }
   }
 
   /**

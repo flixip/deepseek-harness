@@ -100,6 +100,27 @@ export interface SubagentInterruptReceipt {
   readonly accepted: true
 }
 
+/** Acknowledgement of one child compaction attempt. */
+export interface SubagentCompactReceipt {
+  /** Whether a summary replaced part of the child's history; false when nothing was compactable. */
+  readonly compacted: boolean
+}
+
+/** One catalog-listing visibility toggle for a direct child. */
+export interface SubagentRetireRequest {
+  /** Live parent Session whose durable catalog records the toggle. */
+  readonly parentSessionId: SessionId
+  /** Direct child whose catalog visibility changes. */
+  readonly childSessionId: SessionId
+  /** Whether the child is hidden from catalog listings. */
+  readonly retired: boolean
+}
+
+/** Acknowledgement that one retirement toggle reached the parent Session log. */
+export interface SubagentRetireReceipt {
+  readonly retired: boolean
+}
+
 /**
  * Failure details the control surface answers with. Prompts and interrupts
  * share these failures with the Client Remote result.
@@ -123,5 +144,15 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'subagent/attachment-invalid': { readonly reason: string }
     /** The child exists but its inbox cannot admit the message now. */
     'subagent/delivery-unavailable': { readonly childSessionId: SessionId }
+    /** The addressed parent Session is not loaded, so its catalog cannot be appended. */
+    'subagent/parent-inactive': { readonly parentSessionId: SessionId }
+    /** The addressed child is not a direct member of that parent's catalog. */
+    'subagent/not-a-child': { readonly childSessionId: SessionId }
+    /** The addressed child is inside an open turn and cannot take the requested maintenance. */
+    'subagent/child-running': { readonly childSessionId: SessionId }
+    /** The Host has no compaction service, so child compaction cannot run. */
+    'subagent/compaction-unavailable': { readonly childSessionId: SessionId }
+    /** Summarization or replacement refused the child's compaction. */
+    'subagent/compaction-failed': { readonly childSessionId: SessionId; readonly reason: string }
   }
 }

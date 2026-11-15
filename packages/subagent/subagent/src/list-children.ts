@@ -25,10 +25,11 @@ export type SubagentDescendantListEntry = SubagentListEntry & {
 
 /**
  * Read one parent's durable catalog through a live-preferred Session observation.
+ * Children retired from listing are omitted; their catalog facts stay durable.
  * @param ctx - context carrying the Session query service.
  * @param parentSessionId - parent whose direct children are requested.
  * @param signal - cancellation forwarded to the Session observation.
- * @returns direct-child rows in parent catalog event order.
+ * @returns listing direct-child rows in parent catalog event order.
  * @throws {@link SubagentError} when query or catalog projection is unavailable.
  */
 export async function listChildren(
@@ -53,7 +54,8 @@ export async function listChildren(
       'SUBAGENT_CONTROL_PROJECTIONS_UNAVAILABLE',
     )
   }
-  return entries
+  const retired = new Set(parent.projections?.values.subagentRetirement ?? [])
+  return retired.size === 0 ? entries : entries.filter(entry => !retired.has(entry.id))
 }
 
 /**

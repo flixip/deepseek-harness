@@ -535,3 +535,63 @@
   align-self: safe start;
   justify-self: safe start;
 }
+
+/* Retired rows stay listed only behind the show-retired toggle. */
+.retiredRow .label,
+.retiredRow .secondaryLabel,
+.retiredRow .metrics {
+  color: var(--dsw-alias-label-tertiary);
+  opacity: 0.6;
+}
+
+/* Retire/restore stays out of the way until the row is pointed at. */
+.retireButton {
+  opacity: 0;
+}
+
+@media (hover: hover) {
+  .row:hover .retireButton,
+  .retireButton:hover {
+    opacity: 1;
+  }
+}
+
+@media (hover: none) {
+  .retireButton {
+    opacity: 1;
+  }
+}
+
+.retireToggle {
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .retireToggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.retireToggleOn {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.retireError {
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-warning, rgba(255, 183, 77, 0.12));
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}

@@ -600,6 +600,55 @@ listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<Subagen
 @Remote({ name: 'interruptByUser', resources: { session: childSessionId => childSessionId } }) interruptByUser(childSessionId: SessionId): SubagentInterruptReceipt
 
 /**
+ * Compact one child's durable history by running the child composition's
+ * `/compact` command. A resident child is compacted in place; a cold
+ * continuable child is restored under its live tree root first, so the
+ * operation occupies one capacity slot afterwards. A child inside an open turn
+ * is refused because compaction needs an idle Agent. Retirement is unaffected:
+ * this reads and replaces the child's own surface only.
+ * @param childSessionId - durable continuable subagent session id.
+ * @param signal - cancellation forwarded to restoration and the command.
+ * @returns whether a summary replaced part of the child's history.
+ * @throws {RemoteError} `subagent/compaction-unavailable` when the child's
+ *   composition composes no `/compact` command, `subagent/child-running` for a
+ *   child in an open turn, `subagent/not-resumable` for a child that cannot be
+ *   restored, or `subagent/compaction-failed` for a command refusal.
+ */
+@Remote({ name: 'compact', resources: { session: (childSessionId: SessionId) => childSessionId } }) async compact(childSessionId: SessionId, signal: AbortSignal): Promise<SubagentCompactReceipt>
+
+/**
+ * Compact one child's history without a delivery, restoring a cold child first.
+ *
+ * The child's own composed `/compact` command performs the compaction, so the
+ * child Session records the same command lifecycle a root Session records and
+ * the client renders the running card, the correlated checkpoint, and the
+ * settlement from that log. The child preset therefore owns which compaction
+ * backend and policy apply, and a composition without the command is refused
+ * instead of silently using another backend.
+ * @param childSessionId - durable continuable subagent session id.
+ * @param signal - cancellation forwarded to restoration and the command.
+ * @returns whether a summary replaced part of the child's history.
+ * @throws {SubagentError} `CHILD_RUNNING` for a child inside a turn,
+ *   `COMPACTION_UNAVAILABLE` without a composed `/compact` command, or
+ *   `COMPACTION_FAILED` when the command settles as an error; restoration
+ *   failures keep their own codes.
+ */
+async compactChild(childSessionId: SessionId, signal: AbortSignal): Promise<SubagentCompactReceipt>
+
+/**
+ * Remote face of catalog retirement: hide or restore one direct child in its
+ * parent's catalog listing without touching membership or the child Session.
+ * The parent must be loaded because only a live Session can append; a child
+ * inside an open turn is refused so running work stays visible.
+ * @param request - live parent Session, direct child, and requested visibility.
+ * @returns the applied visibility.
+ * @throws {RemoteError} `gateway/bad-request`, `subagent/parent-inactive`,
+ *   `subagent/not-a-child`, `subagent/child-running`,
+ *   `subagent/delivery-unavailable`, or `gateway/internal`.
+ */
+@Remote({ name: 'setRetired', resources: { session: request => request.parentSessionId } }) setRetired(request: SubagentRetireRequest): SubagentRetireReceipt
+
+/**
  * Register a provider under its name. Registration is effect-scoped and HMR
  * safe; removing a provider blocks new starts but does not revoke runs that
  * were already returned to their holders. Providers without either execution

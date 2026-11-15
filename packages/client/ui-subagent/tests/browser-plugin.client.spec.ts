@@ -18,6 +18,21 @@ import {
   SubagentReadOnlyComposer, type SubagentReadOnlyMatch,
 } from '../src/client/SubagentReadOnlyComposer.tsx'
 import { apply, inject } from '../src/client/index.ts'
+import { NS } from '../src/client/locales.ts'
+
+/** The two `subagents.compact` outcomes the entry distinguishes. */
+type CompactReply =
+  | { readonly ok: true; readonly value: { readonly compacted: boolean } }
+  | { readonly ok: false; readonly error: { readonly code: string; readonly message: string; readonly details: object } }
+
+/** One registered slash-menu contribution, as the plugin hands it to `commandUi`. */
+interface CommandEntry {
+  readonly name: string
+  readonly label: () => string
+  readonly description: () => string
+  readonly available: (session: { sessionId: SessionId }) => boolean
+  readonly ui: { readonly kind: 'action'; run(session: { sessionId: SessionId }): void }
+}
 
 function summary(partial: Partial<SessionSummary> & { id: SessionId }): SessionSummary {
   return {
@@ -70,11 +85,22 @@ async function provideSlotFaces(ctx: Context): Promise<void> {
   } as never, () => null)
 }
 
-/** Boot the plugin over fake sessions and slot faces. */
+/** Boot the plugin over fake sessions, menu, composer, and slot faces. */
 async function fullBench(sessions: SessionSummary[]) {
   const ctx = new Context()
   const face = sessionsWith(sessions)
-  ctx.provide('sessions', face)
+  const notices: { level: string; text: string }[] = []
+  const contributions = new Map<string, CommandEntry>()
+  const notify = (level: string, text: string): void => { notices.push({ level, text }) }
+  const conversation = { input: { for: () => ({ notify }) } }
+  const actx = { get: (name: string) => name === 'conversation' ? conversation : undefined }
+  const bareActx = { get: () => undefined }
+  ctx.provide('sessions', {
+    ...face,
+    scope: (id: SessionId) => id === sid('gone')
+      ? undefined
+      : id === sid('bare') ? bareActx : actx,
+  })
   ctx.provide('uiWorkspace', {
     openSession: (address: SubagentAddress) => {
       face.actionCalls.push({ method: 'openSession', args: [address] })
@@ -85,12 +111,25 @@ async function fullBench(sessions: SessionSummary[]) {
       face.actionCalls.push({ method: 'openResource', args: [address, options] })
     },
   } as never)
-  ctx.provide('remote', { $on: () => () => {} } as never)
+  const compact = vi.fn<() => Promise<CompactReply>>(async () => ({ ok: true, value: { compacted: false } }))
+  const subagentsRemote = {
+    setRetired: async () => ({ ok: true as const, value: { retired: true } }),
+    compact,
+  }
+  ctx.provide('remote', { $on: () => () => {}, subagents: subagentsRemote } as never)
+  ctx.provide('remote.subagents', subagentsRemote as never)
   ctx.provide('configForms', { developerTools: { enabled: createSnapshotStore(true) }, get: () => stubConfigForm().scope } as never)
+  ctx.provide('commandUi', {
+    register: (entry: CommandEntry) => {
+      contributions.set(entry.name, entry)
+      return () => { contributions.delete(entry.name) }
+    },
+  } as never)
+  ctx.provide('conversation', conversation as never)
   await provideSlotFaces(ctx)
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
   await ctx.plugin({ inject: [...inject], apply }).await()
-  return { face, ctx }
+  return { face, ctx, compact, notices, contributions }
 }
 
 const FAMILY: SessionSummary[] = [
@@ -105,7 +144,7 @@ const FAMILY: SessionSummary[] = [
 
 describe('apply', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight'])
+    expect(inject).toEqual(['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'remote', 'remote.subagents'])
   })
 
   it('keeps the root catalog extension available when optional Sidebar services arrive', async () => {
@@ -191,5 +230,59 @@ describe('apply', () => {
       .toEqual({ reason: 'unknown' })
     expect(select(owner({ address }))).toBeNull()
     expect(select(owner({ address }, true))).toBeNull()
+  })
+
+  it('offers the compact menu entry on child Sessions only', async () => {
+    const { ctx, contributions } = await fullBench(FAMILY)
+    onTestFinished(() => ctx.fiber.dispose())
+    const entry = contributions.get('compact')!
+    expect(entry.label()).toBe(ctx.locale.bind(NS)('compact.action'))
+    expect(entry.description()).toBe(ctx.locale.bind(NS)('compact.description'))
+    expect(entry.available({ sessionId: sid('c1') })).toBe(true)
+    expect(entry.available({ sessionId: sid('parent') })).toBe(false)
+  })
+
+  it.each([
+    ['subagent/child-running', 'compact.error.running'],
+    ['subagent/not-resumable', 'compact.error.notResumable'],
+    ['subagent/compaction-unavailable', 'compact.error.unavailable'],
+    ['subagent/other', 'compact.error.failed'],
+  ] as const)('reports %s in the child composer and leaves success silent', async (code, key) => {
+    const { ctx, compact, notices, contributions } = await fullBench(FAMILY)
+    onTestFinished(() => ctx.fiber.dispose())
+    const entry = contributions.get('compact')!
+
+    compact.mockResolvedValueOnce({ ok: false, error: { code, message: code, details: {} } })
+    entry.ui.run({ sessionId: sid('c1') })
+    await vi.waitFor(() => {
+      expect(notices).toEqual([{ level: 'error', text: ctx.locale.bind(NS)(key) }])
+    })
+
+    compact.mockResolvedValueOnce({ ok: true, value: { compacted: true } })
+    entry.ui.run({ sessionId: sid('c1') })
+    await vi.waitFor(() => { expect(compact).toHaveBeenCalledTimes(2) })
+    expect(notices).toHaveLength(1)
+  })
+
+  it('reports a refused transport once and drops the notice without a composer seat', async () => {
+    const { ctx, compact, notices, contributions } = await fullBench(FAMILY)
+    onTestFinished(() => ctx.fiber.dispose())
+    const entry = contributions.get('compact')!
+
+    compact.mockRejectedValueOnce(new Error('carrier stopped'))
+    entry.ui.run({ sessionId: sid('c1') })
+    await vi.waitFor(() => {
+      expect(notices).toEqual([{ level: 'error', text: ctx.locale.bind(NS)('compact.error.failed') }])
+    })
+
+    compact.mockResolvedValueOnce({ ok: false, error: { code: 'subagent/child-running', message: 'busy', details: {} } })
+    entry.ui.run({ sessionId: sid('gone') })
+    await vi.waitFor(() => { expect(compact).toHaveBeenCalledTimes(2) })
+    expect(notices).toHaveLength(1)
+
+    compact.mockResolvedValueOnce({ ok: false, error: { code: 'subagent/compaction-unavailable', message: 'none', details: {} } })
+    entry.ui.run({ sessionId: sid('bare') })
+    await vi.waitFor(() => { expect(compact).toHaveBeenCalledTimes(3) })
+    expect(notices).toHaveLength(1)
   })
 })

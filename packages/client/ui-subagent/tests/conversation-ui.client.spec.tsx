@@ -39,6 +39,8 @@ type CatalogFixtureEntry<Entry = SubagentCatalogEntry> = Entry extends SubagentC
 type CatalogFixture = {
   team?: TeamProjection
   entries: readonly CatalogFixtureEntry[]
+  /** Children the parent hides from its listing while their facts stay durable. */
+  retired?: readonly SessionId[]
   state: SessionListState['projectionsBySession'][SessionId]['state']
   error: SessionListState['projectionsBySession'][SessionId]['error']
 }
@@ -97,6 +99,7 @@ function props(
       values: {
         ...catalog.team === undefined ? {} : { agentTeam: catalog.team },
         subagentCatalog: catalog.entries.map(({ activity: _activity, ...entry }) => ({ ...entry, createdAt: 1 })),
+        subagentRetirement: [...catalog.retired ?? []],
       },
     }])) ,
   } satisfies SessionListState
@@ -142,6 +145,7 @@ function props(
     openChild: vi.fn(),
     openChildAside: vi.fn(),
     refreshProjection: vi.fn(),
+    retireChild: vi.fn(() => Promise.resolve(undefined)),
     renderSlot: vi.fn(() => null),
     lineageSessionId: PARENT,
     displayTitle: 'Parent title',
@@ -1723,6 +1727,94 @@ describe('SubagentHeaderLineage', () => {
     expect(current.getAttribute('aria-current')).toBe('true')
     expect(within(current).getByText('indexer').className).toContain('currentLabel')
     expect(screen.queryByRole('treeitem', { name: /reviewer/ })).toBeNull()
+  })
+})
+
+describe('SubagentHeaderLineage retirement', () => {
+  async function openCatalog(): Promise<HTMLElement> {
+    fireEvent.click(screen.getByRole('button', { name: /\d+ 个子智能体$/ }))
+    await act(async () => { await Promise.resolve() })
+    return screen.getByRole('dialog')
+  }
+
+  it('omits a retired child from the default listing and decrements the trigger count', async () => {
+    render(<HeaderCatalog {...props(catalog({ retired: [CHILD] }))} />)
+    expect(screen.getByRole('button', { name: '1 个子智能体' })).toBeTruthy()
+    await openCatalog()
+    expect(screen.queryByRole('treeitem', { name: /worker/ })).toBeNull()
+    expect(screen.getByRole('treeitem', { name: /reviewer/ })).toBeTruthy()
+  })
+
+  it('reveals a retired child with the restore action once the removed filter is shown', async () => {
+    render(<HeaderCatalog {...props(catalog({ retired: [CHILD] }))} />)
+    await openCatalog()
+    const toggle = document.querySelector<HTMLElement>('[data-subagent-retired-toggle]')!
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(toggle)
+    const row = screen.getByRole('treeitem', { name: /worker/ })
+    expect(row.hasAttribute('data-subagent-retired')).toBe(true)
+    expect(within(row).getByRole('button', { name: '恢复显示 worker' })).toBeTruthy()
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('ignores retirement recorded in another conversation tree', async () => {
+    render(<HeaderCatalog {...props(catalog(), {
+      ['other-parent' as SessionId]: catalog({ retired: [CHILD] }),
+    })} />)
+    await openCatalog()
+    expect(document.querySelector('[data-subagent-retired-toggle]')).toBeNull()
+  })
+
+  it('counts only the retired rows this tree lists', async () => {
+    render(<HeaderCatalog {...props(catalog({ retired: [CHILD, 'ghost' as SessionId] }))} />)
+    await openCatalog()
+    const toggle = document.querySelector<HTMLElement>('[data-subagent-retired-toggle]')!
+    expect(toggle.textContent).toBe(t('retire.show', { count: 1 }))
+    fireEvent.click(toggle)
+    expect(screen.getByRole('treeitem', { name: /worker/ }).hasAttribute('data-subagent-retired')).toBe(true)
+  })
+
+  it('retires a listed child with the parent and child ids', async () => {
+    const input = props(catalog())
+    render(<HeaderCatalog {...input} />)
+    await openCatalog()
+    fireEvent.click(screen.getByRole('button', { name: '从列表移除 worker' }))
+    expect(input.retireChild).toHaveBeenCalledExactlyOnceWith(PARENT, CHILD, true)
+    await act(async () => { await Promise.resolve() })
+  })
+
+  it('restores a retired child with retired=false', async () => {
+    const input = props(catalog({ retired: [CHILD] }))
+    render(<HeaderCatalog {...input} />)
+    await openCatalog()
+    fireEvent.click(document.querySelector<HTMLElement>('[data-subagent-retired-toggle]')!)
+    fireEvent.click(screen.getByRole('button', { name: '恢复显示 worker' }))
+    expect(input.retireChild).toHaveBeenCalledExactlyOnceWith(PARENT, CHILD, false)
+    await act(async () => { await Promise.resolve() })
+  })
+
+  it('surfaces a Host refusal as a non-empty alert beside the catalog rows', async () => {
+    const input: HeaderCatalogProps = {
+      ...props(catalog()),
+      retireChild: vi.fn(() => Promise.resolve('parent-inactive' as const)),
+    }
+    render(<HeaderCatalog {...input} />)
+    await openCatalog()
+    fireEvent.click(screen.getByRole('button', { name: '从列表移除 worker' }))
+    await act(async () => { await Promise.resolve() })
+    const error = document.querySelector<HTMLElement>('[data-subagent-retire-error]')!
+    expect(error.getAttribute('role')).toBe('alert')
+    expect(error.textContent).toBe(zh['retire.error.parentInactive'])
+  })
+
+  it('renders no retirement error when the Host accepts the toggle', async () => {
+    const input = props(catalog())
+    render(<HeaderCatalog {...input} />)
+    await openCatalog()
+    fireEvent.click(screen.getByRole('button', { name: '从列表移除 worker' }))
+    await act(async () => { await Promise.resolve() })
+    expect(input.retireChild).toHaveBeenCalledWith(PARENT, CHILD, true)
+    expect(document.querySelector('[data-subagent-retire-error]')).toBeNull()
   })
 })
 

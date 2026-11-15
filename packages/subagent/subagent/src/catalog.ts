@@ -7,12 +7,12 @@
 import { z } from 'zod'
 import { appendChunkedList, chunkedListSchema, iterateChunkedList } from '@deepseek-ai/dsh-chunked-list'
 import type { ChunkedList } from '@deepseek-ai/dsh-chunked-list'
+import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {
   Session,
   SessionEvent,
   SessionHeader,
   SessionId,
-  SessionLogOffset,
 } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { isAgentName } from './names.ts'
@@ -50,6 +50,11 @@ declare module '@deepseek-ai/dsh-session/types' {
      * @param data - versioned parent-owned catalog entry.
      */
     'subagent/catalog': SubagentCatalogEvent
+    /**
+     * One child's catalog-listing visibility, last fact wins.
+     * @param data - the toggled child and its requested visibility.
+     */
+    'subagent/retirement': SubagentRetirementEvent
   }
 }
 
@@ -108,7 +113,7 @@ const viewSchema = z.array(z.union([
   }),
 ])) as z.ZodType<SubagentCatalogEntry[]>
 const stateSchema: z.ZodType<SubagentCatalogState> = z.object({
-  inheritedEventCount: z.number().int().nonnegative() as unknown as z.ZodType<SessionLogOffset>,
+  inheritedEventCount: z.number().int().nonnegative().transform(SessionLogOffset),
   head: chunkedListSchema(eventDataSchema).optional(),
 }).strict()
 
@@ -124,6 +129,72 @@ function subagentCatalogEntries(state: SubagentCatalogState): SubagentCatalogEnt
     entries.push({ id: childId, createdAt: childCreatedAt, ...descriptor })
   }
   return entries
+}
+
+/** Parent-owned retirement toggle for one direct-child catalog fact. */
+export interface SubagentRetirementEvent {
+  readonly version: 0
+  readonly childId: SessionId
+  readonly retired: boolean
+}
+
+/** Fold state for one parent's retirement facts. */
+export interface SubagentRetirementState {
+  readonly inheritedEventCount: SessionLogOffset
+  readonly head?: ChunkedList<SubagentRetirementEvent> | undefined
+}
+
+const retirementSchema = z.object({
+  version: z.literal(0),
+  childId: sessionIdSchema,
+  retired: z.boolean(),
+}).strict()
+
+const retirementStateSchema: z.ZodType<SubagentRetirementState> = z.object({
+  inheritedEventCount: z.number().int().nonnegative().transform(SessionLogOffset),
+  head: chunkedListSchema(retirementSchema).optional(),
+}).strict()
+
+/**
+ * Fold every retirement fact into the currently retired child ids, in the
+ * order each child last became retired.
+ * @param state - parent retirement fold state.
+ * @returns child ids whose latest fact retires them.
+ */
+function retiredChildIds(state: SubagentRetirementState): SessionId[] {
+  const retired = new Set<SessionId>()
+  for (const fact of iterateChunkedList(state.head)) {
+    if (fact.retired) retired.add(fact.childId)
+    else retired.delete(fact.childId)
+  }
+  return [...retired]
+}
+
+/**
+ * Parent-owned retirement; a child stays in the catalog and only its display
+ * visibility changes, so restoring needs no new membership fact.
+ */
+export const subagentRetirementProjectionDefinition = {
+  key: 'subagentRetirement',
+  stateSchema: retirementStateSchema,
+  init: (_header: SessionHeader, inheritedEventCount: SessionLogOffset) => ({ inheritedEventCount }),
+  apply: (state, event: SessionEvent) => {
+    if (event.type !== 'subagent/retirement' || event.seq < state.inheritedEventCount) return state
+    return { ...state, head: appendChunkedList(state.head, retirementSchema.parse(event.data)) }
+  },
+  stateVersion: 1,
+  wire: { viewSchema: z.array(sessionIdSchema), view: retiredChildIds },
+} satisfies ProjectionDefinition<'subagentRetirement', SubagentRetirementState>
+
+/**
+ * Append one child's retirement toggle to its parent Session. Membership is
+ * unaffected: a retired child keeps its catalog fact and its Session.
+ * @param parent - durable direct parent receiving the toggle.
+ * @param childId - the parent catalog child whose visibility changes.
+ * @param retired - whether the child is hidden from catalog listings.
+ */
+export function setCatalogChildRetired(parent: Session, childId: SessionId, retired: boolean): void {
+  parent.append('subagent/retirement', { version: 0, childId, retired })
 }
 
 /** Parent-owned catalog; version-6 checkpoints retain unnamed facts, and invalid own facts reject restoration. */

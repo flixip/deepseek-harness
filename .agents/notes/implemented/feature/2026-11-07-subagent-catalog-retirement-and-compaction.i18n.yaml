@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-07-subagent-catalog-retirement-and-compaction.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-07-subagent-catalog-retirement-and-compaction.md
+/agent-note-retire-and-compact-subagents-from-the-parent:
+  en: 94eec1e29a39a258
+  zh: c605ebcba43f95f9
+/agent-note-retire-and-compact-subagents-from-the-parent/problem:
+  en: fdff83eb36c81c18
+  zh: fa9cf6e3538ff2c8
+/agent-note-retire-and-compact-subagents-from-the-parent/decision:
+  en: 0a2e85f7645ba4f9
+  zh: b5c332d87c337cfe
+/agent-note-retire-and-compact-subagents-from-the-parent/alternatives-considered:
+  en: 4cfc87135b2058ef
+  zh: 3cc6fc97150dbfd2
+/agent-note-retire-and-compact-subagents-from-the-parent/consequences:
+  en: 57d9fe68e32aed3a
+  zh: 2d67b37aa7017370
+/agent-note-retire-and-compact-subagents-from-the-parent/testing:
+  en: 77db003859048739
+  zh: c68c27668add3a9e

@@ -14,6 +14,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
+import { IconArchiveOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type {} from '@deepseek-ai/dsh-subagent/remote'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type SubagentKey } from './locales.ts'
 export type * from './slots.ts'
 
@@ -31,8 +35,22 @@ export type {
   SubagentReadOnlyComposerProps, SubagentReadOnlyMatch,
 } from './SubagentReadOnlyComposer.tsx'
 
-/** Required services for subagent presentation and navigation. */
-export const inject = ['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight']
+/** Required services for subagent presentation, navigation, and catalog retirement. */
+export const inject = ['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'remote', 'remote.subagents']
+
+/**
+ * Name the copy for one refused compaction.
+ * @param code - Remote failure code from `subagents/compact`.
+ * @returns the refusal dictionary key.
+ */
+function refusalKey(code: string): SubagentKey {
+  switch (code) {
+    case 'subagent/child-running': return 'compact.error.running'
+    case 'subagent/not-resumable': return 'compact.error.notResumable'
+    case 'subagent/compaction-unavailable': return 'compact.error.unavailable'
+    default: return 'compact.error.failed'
+  }
+}
 
 /** Claim the composer when the child mode does not allow follow-ups. */
 function selectReadOnlySubagent(owner: ComposerChainProps): SubagentReadOnlyMatch | null {
@@ -65,7 +83,46 @@ export function apply(ctx: ClientContext): void {
     refreshProjection(parentSessionId: SessionId) {
       void ctx.sessions.refreshProjections(parentSessionId)
     },
+    async retireChild(parentSessionId, childSessionId, retired) {
+      const result = await ctx.remote.subagents.setRetired({ parentSessionId, childSessionId, retired })
+      if (result.ok) {
+        void ctx.sessions.refreshProjections(parentSessionId)
+        return undefined
+      }
+      switch (result.error.code) {
+        case 'subagent/parent-inactive': return 'parent-inactive'
+        case 'subagent/child-running': return 'child-running'
+        case 'subagent/not-a-child': return 'not-a-child'
+        default: return 'unavailable'
+      }
+    },
   })
+  /**
+   * Route one compaction refusal to the child composer that owns the entry.
+   * Progress and settlement need no client state: the Host command writes them
+   * into the child transcript.
+   * @param sessionId - child Session whose composer reports the refusal.
+   * @param key - localized refusal copy.
+   */
+  const reportCompactionRefusal = (sessionId: SessionId, key: SubagentKey): void => {
+    const actx = ctx.sessions.scope(sessionId)
+    if (actx === undefined) return
+    actx.get('conversation')?.input.for(actx).notify('error', ctx.locale.bind(NS)(key))
+  }
+
+  /**
+   * Compact one child through the Host, which runs the child's own `/compact`.
+   * @param sessionId - addressed child Session.
+   */
+  const compactChild = (sessionId: SessionId): void => {
+    void ctx.remote.subagents.compact(sessionId).then(
+      (result) => {
+        if (result.ok) return
+        reportCompactionRefusal(sessionId, refusalKey(result.error.code))
+      },
+      () => { reportCompactionRefusal(sessionId, 'compact.error.failed') },
+    )
+  }
   const footerAvailable = {
     getSnapshot: () => ctx.slots.entries('conversation.session.header.actions.subagent.footer').length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe('conversation.session.header.actions.subagent.footer', listener),
@@ -78,6 +135,24 @@ export function apply(ctx: ClientContext): void {
       inject: catalogActions,
     }, SubagentHeaderLineage),
   )
+  // The child conversation's own slash menu: the single manual compaction entry.
+  // It addresses the Host RPC because Remote command lookups refuse subagent-owned
+  // Sessions, and the child's composed `/compact` keeps the transcript lifecycle.
+  // Availability gates it to children, so a root Session still resolves its Host
+  // `/compact` with no name collision.
+  ctx.inject(['commandUi'], (scope) => {
+    scope.effect(() => scope.commandUi.register({
+      name: 'compact',
+      label: () => ctx.locale.bind(NS)('compact.action'),
+      description: () => ctx.locale.bind(NS)('compact.description'),
+      icon: IconArchiveOutlineRegular,
+      available: session => ctx.sessions.subagentAddress(session.sessionId) !== undefined,
+      ui: {
+        kind: 'action',
+        run: (session) => { compactChild(session.sessionId) },
+      },
+    }), 'ui-subagent: /compact contribution')
+  })
   ctx.slots.inject(
     'conversation.session.header.actions',
     () => ctx.slots.register({

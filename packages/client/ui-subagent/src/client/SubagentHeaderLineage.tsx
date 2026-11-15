@@ -7,7 +7,8 @@ import {
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
-  IconChevronRightOutlineRegular, IconRefreshOutlineRegular, IconUsersOutlineRegular,
+  IconArchiveOutlineRegular, IconChevronRightOutlineRegular, IconRefreshOutlineRegular,
+  IconUsersOutlineRegular, IconUnarchiveOutlineRegular,
   IconCheckOutlineRegular, MenuSurface, StateDot, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
@@ -21,14 +22,28 @@ import css from './SubagentHeaderLineage.module.css'
 type SubagentCatalogSnapshot = Omit<SessionProjectionSnapshot, 'values' | 'state'> & {
   state: 'loading' | 'ready' | 'migration-required' | 'error'
   entries: (SessionProjectionMap['subagentCatalog'][number] & { activity: 'running' | 'inactive' })[]
+  /** Children this parent hides from listing; their facts stay durable. */
+  retired: ReadonlySet<SessionId>
 }
 type Catalogs = Readonly<Record<SessionId, SubagentCatalogSnapshot>>
+
+/** Stable failure a catalog retirement reports to the row that requested it. */
+export type SubagentRetireFailure = 'parent-inactive' | 'child-running' | 'not-a-child' | 'unavailable'
 
 /** Business actions supplied by the slot registration. */
 export type SubagentCatalogInjected = {
   openChild: (address: SubagentAddress) => void
   openChildAside: (address: SubagentAddress) => void
   refreshProjection: (parentSessionId: SessionId) => void
+  /**
+   * Hide or restore one direct child in its parent's catalog listing.
+   * @returns the refusal code when the Host rejects the toggle, or undefined on success.
+   */
+  retireChild: (
+    parentSessionId: SessionId,
+    childSessionId: SessionId,
+    retired: boolean,
+  ) => Promise<SubagentRetireFailure | undefined>
 }
 
 /** Root catalog actions and availability of its optional footer. */
@@ -51,11 +66,14 @@ interface CatalogRowsProps {
   summaries: Readonly<Record<SessionId, SessionSummary>>
   expanded: ReadonlySet<SessionId>
   level: number
+  /** Whether retired children render dimmed instead of being omitted. */
+  showRetired: boolean
   openChild: (address: SubagentAddress) => void
   openChildAside: (address: SubagentAddress) => void
   refreshProjection: (parentSessionId: SessionId) => void
   toggleBranch: (childSessionId: SessionId) => void
   closeCatalog: () => void
+  retireChild: (parentSessionId: SessionId, childSessionId: SessionId, retired: boolean) => void
 }
 
 function treeItems(root: HTMLDivElement | null): HTMLElement[] {
@@ -198,6 +216,14 @@ function SubagentSwitcherIcon() {
   )
 }
 
+/** Locale key for each refusal the Host can answer a retirement with. */
+const FAILURE_KEY = {
+  'parent-inactive': 'retire.error.parentInactive',
+  'child-running': 'retire.error.childRunning',
+  'not-a-child': 'retire.error.notChild',
+  'unavailable': 'retire.error.unavailable',
+} as const
+
 /** Render catalog loading without inventing child membership. */
 function CatalogLoadingRows({ t }: { t: TranslateNS<typeof NS> }) {
   return <div className={css.notice}>{t('loading.label')}</div>
@@ -241,8 +267,8 @@ function catalogProgress(entries: SubagentCatalogSnapshot['entries'], summaries:
 
 /** Render one catalog level and recurse only through explicitly expanded rows. */
 function CatalogRows({
-  parentSessionId, currentSessionId, catalog, catalogs, summaries, expanded, level,
-  openChild, openChildAside, refreshProjection, toggleBranch, closeCatalog, t,
+  parentSessionId, currentSessionId, catalog, catalogs, summaries, expanded, level, showRetired,
+  openChild, openChildAside, refreshProjection, toggleBranch, closeCatalog, retireChild, t,
 }: CatalogRowsProps & { t: TranslateNS<typeof NS> }) {
   const [now, setNow] = useState(() => Date.now())
   const running = catalog.entries.some(entry => entry.activity === 'running')
@@ -251,8 +277,11 @@ function CatalogRows({
     const timer = setInterval(() => { setNow(Date.now()) }, 1_000)
     return () => { clearInterval(timer) }
   }, [running])
-  const emptyLoading = catalog.state === 'loading' && catalog.entries.length === 0
-  const reserveDisclosure = catalog.entries.some(entry =>
+  const entries = showRetired
+    ? catalog.entries
+    : catalog.entries.filter(entry => !catalog.retired.has(entry.id))
+  const emptyLoading = catalog.state === 'loading' && entries.length === 0
+  const reserveDisclosure = entries.some(entry =>
     entry.mode !== 'external' && !isKnownLeaf(catalogs[entry.id])
     && summaries[entry.id]?.formatStatus !== 'migration-required'
     && catalogs[entry.id]?.state !== 'migration-required')
@@ -274,8 +303,9 @@ function CatalogRows({
           </button>
         </div>
       )}
-      {catalog.entries.map((entry) => {
+      {entries.map((entry) => {
         const external = entry.mode === 'external'
+        const retired = catalog.retired.has(entry.id)
         const childCatalog = catalogs[entry.id]
         const isCurrent = entry.id === currentSessionId
         const knownLeaf = external || isKnownLeaf(childCatalog)
@@ -359,7 +389,8 @@ function CatalogRows({
               aria-current={isCurrent || undefined}
               aria-label={[primaryLabel, secondary, metrics].filter(value => value !== '').join(' ')}
               {...canExpand ? { 'aria-expanded': isExpanded } : {}}
-              className={css.row}
+              className={`${css.row} ${retired ? css.retiredRow : ''}`}
+              {...retired ? { 'data-subagent-retired': '' } : {}}
               onClick={open}
               onKeyDown={handleKey}
             >
@@ -400,29 +431,66 @@ function CatalogRows({
                     )}
                   </span>
                 )}
-                {isCurrent
+                {external ? <span className={css.sidebarSpace} /> : retired
                   ? (
-                    <span className={`${css.sidebarSpace} ${css.currentCheck}`} aria-hidden data-subagent-current>
-                      <IconCheckOutlineRegular size={16} />
-                    </span>
-                  )
-                  : external ? <span className={css.sidebarSpace} /> : (
-                    <Tooltip label={t('open.sidebar')} delayMs={500} side="bottom" align="end">
+                    <Tooltip label={t('retire.restore')} delayMs={500} side="bottom" align="end">
                       <button
                         type="button"
-                        className={css.sidebarButton}
-                        aria-label={t('open.sidebar.aria', { label: primaryLabel })}
+                        className={`${css.sidebarButton} ${css.retireButton}`}
+                        aria-label={t('retire.restore.aria', { label: primaryLabel })}
                         onClick={(event) => {
                           event.preventDefault()
                           event.stopPropagation()
-                          openChildAside({ parentSessionId, childSessionId: entry.id, mode: entry.mode })
-                          closeCatalog()
+                          retireChild(parentSessionId, entry.id, false)
                         }}
                         onKeyDown={(event) => { event.stopPropagation() }}
                       >
-                        <IconChevronRightOutlineRegular />
+                        <IconUnarchiveOutlineRegular size={14} />
                       </button>
                     </Tooltip>
+                  )
+                  : (
+                    <>
+                      <Tooltip label={t('retire.action')} delayMs={500} side="bottom" align="end">
+                        <button
+                          type="button"
+                          className={`${css.sidebarButton} ${css.retireButton}`}
+                          aria-label={t('retire.action.aria', { label: primaryLabel })}
+                          onClick={(event) => {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            retireChild(parentSessionId, entry.id, true)
+                          }}
+                          onKeyDown={(event) => { event.stopPropagation() }}
+                        >
+                          <IconArchiveOutlineRegular size={14} />
+                        </button>
+                      </Tooltip>
+                      {isCurrent
+                        ? (
+                          <span className={`${css.sidebarSpace} ${css.currentCheck}`} aria-hidden data-subagent-current>
+                            <IconCheckOutlineRegular size={16} />
+                          </span>
+                        )
+                        : (
+                          <Tooltip label={t('open.sidebar')} delayMs={500} side="bottom" align="end">
+                            <button
+                              type="button"
+                              className={css.sidebarButton}
+                              aria-label={t('open.sidebar.aria', { label: primaryLabel })}
+                              onClick={(event) => {
+                                event.preventDefault()
+                                event.stopPropagation()
+                                openChildAside({ parentSessionId, childSessionId: entry.id, mode: entry.mode })
+                                closeCatalog()
+                              }}
+                              onKeyDown={(event) => { event.stopPropagation() }}
+                            >
+                              <IconChevronRightOutlineRegular />
+                            </button>
+                          </Tooltip>
+                        )}
+                    </>
                   )}
               </div>
             </div>
@@ -443,11 +511,13 @@ function CatalogRows({
                       summaries={summaries}
                       expanded={expanded}
                       level={level + 1}
+                      showRetired={showRetired}
                       openChild={openChild}
                       openChildAside={openChildAside}
                       refreshProjection={refreshProjection}
                       toggleBranch={toggleBranch}
                       closeCatalog={closeCatalog}
+                      retireChild={retireChild}
                       t={t}
                     />
                   )}
@@ -497,7 +567,8 @@ type CatalogDropdownProps = CatalogDropdownSharedProps & (
 function CatalogDropdown(props: CatalogDropdownProps) {
   const {
     rootSessionId, currentSessionId, displayTitle, openTitle, variant,
-    useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, t, hasSharedTasks = false,
+    useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, retireChild,
+    t, hasSharedTasks = false,
   } = props
   const ancestorSwitcher = variant === 'switcher' && openTitle !== undefined
   const projections = useSessions(state => state.projectionsBySession)
@@ -517,12 +588,15 @@ function CatalogDropdown(props: CatalogDropdownProps) {
           activity: (statuses.get(entry.id)?.running ?? summaries[entry.id]?.running) === true
             ? 'running' as const : 'inactive' as const,
         })),
+        retired: new Set(snapshot.values.subagentRetirement ?? []),
       } satisfies SubagentCatalogSnapshot]
     }))
   }, [projections, summaries, statuses])
   const catalog = catalogs[rootSessionId]
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState<ReadonlySet<SessionId>>(() => new Set())
+  const [showRetired, setShowRetired] = useState(false)
+  const [retireFailure, setRetireFailure] = useState<SubagentRetireFailure | undefined>(undefined)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const countRef = useRef<HTMLSpanElement>(null)
@@ -539,14 +613,34 @@ function CatalogDropdown(props: CatalogDropdownProps) {
   const switcherDisplayTitle = currentEntry !== undefined
     ? currentEntry.label || entryName(currentEntry)
     : displayTitle
-  const directChildren = catalog?.entries ?? []
+  // Retired rows inside the tree this dropdown renders. Every retained Session
+  // shares one projection map, so another conversation's retirement facts must
+  // not surface here as a toggle or a count.
+  const retiredCount = useMemo(() => {
+    const visited = new Set<SessionId>()
+    const pending: SessionId[] = [rootSessionId]
+    let total = 0
+    while (pending.length > 0) {
+      const id = pending.pop()
+      if (id === undefined || visited.has(id)) continue
+      visited.add(id)
+      const branch = catalogs[id]
+      if (branch === undefined) continue
+      for (const entry of branch.entries) {
+        if (branch.retired.has(entry.id)) total += 1
+        pending.push(entry.id)
+      }
+    }
+    return total
+  }, [catalogs, rootSessionId])
+  const directChildren = catalog?.entries.filter(entry => showRetired || !catalog.retired.has(entry.id)) ?? []
   const directCount = directChildren.length
   const runningCount = directChildren.filter(entry => entry.activity === 'running').length
   const progress = catalogProgress(directChildren, summaries, t)
   const totalCountKey = directCount === 1 ? 'count.total.one' : 'count.total.other'
   const runningCountKey = runningCount === 1 ? 'count.running.one' : 'count.running.other'
   const presentedCatalog: SubagentCatalogSnapshot | undefined = catalog ?? (variant === 'switcher' || props.hasBoardContent
-    ? { entries: [], state: 'loading', error: null }
+    ? { entries: [], state: 'loading', error: null, retired: new Set<SessionId>() }
     : undefined)
 
   const cancelHoverClose = (): void => {
@@ -654,8 +748,14 @@ function CatalogDropdown(props: CatalogDropdownProps) {
     cancelHoverClose()
   }, [])
 
+  const requestRetire = (parentSessionId: SessionId, childSessionId: SessionId, retired: boolean): void => {
+    setRetireFailure(undefined)
+    void retireChild(parentSessionId, childSessionId, retired).then(
+      (failure) => { setRetireFailure(failure) },
+    )
+  }
   const visible = presentedCatalog !== undefined
-    && (variant === 'switcher'
+    && (variant === 'switcher' || retiredCount > 0
       || props.hasBoardContent || presentedCatalog.state === 'error'
       || presentedCatalog.entries.length > 0)
   useEffect(() => {
@@ -793,6 +893,29 @@ function CatalogDropdown(props: CatalogDropdownProps) {
             {hasSharedTasks && presentedCatalog.state === 'ready' && directCount === 0 && (
               <p className={css.sectionEmpty}>{t('section.empty')}</p>
             )}
+            {retireFailure !== undefined && (
+              <p className={css.retireError} role="alert" data-subagent-retire-error>
+                {t(FAILURE_KEY[retireFailure])}
+              </p>
+            )}
+            {(retiredCount > 0 || showRetired) && (
+              <button
+                type="button"
+                className={`${css.retireToggle} ${showRetired ? css.retireToggleOn : ''}`}
+                aria-pressed={showRetired}
+                data-subagent-retired-toggle
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setShowRetired(value => !value)
+                }}
+                onKeyDown={(event) => { event.stopPropagation() }}
+              >
+                {showRetired
+                  ? t('retire.hide')
+                  : t('retire.show', { count: retiredCount })}
+              </button>
+            )}
             <div role="tree" aria-label={t('tree.aria')}>
               <CatalogRows
                 parentSessionId={rootSessionId}
@@ -802,11 +925,13 @@ function CatalogDropdown(props: CatalogDropdownProps) {
                 summaries={summaries}
                 expanded={expanded}
                 level={1}
+                showRetired={showRetired}
                 openChild={openChild}
                 openChildAside={openChildAside}
                 refreshProjection={refreshProjection}
                 toggleBranch={toggleBranch}
                 closeCatalog={() => { changeOpen(false) }}
+                retireChild={requestRetire}
                 t={t}
               />
             </div>
@@ -841,7 +966,7 @@ export function SubagentCatalogAction(props: SubagentCatalogActionProps) {
 /** Bind task-board visibility only in root conversations. */
 function RootCatalogAction({
   sessionId, useProjection, useSessions, useSessionStatus, useFooterAvailable,
-  openChild, openChildAside, refreshProjection, t, renderSlot,
+  openChild, openChildAside, refreshProjection, retireChild, t, renderSlot,
 }: SubagentCatalogActionProps) {
   const hasSharedTasks = useProjection('agentTeam', team => team?.enabled === true
     && team.tasks.some(task => task.status !== 'deleted'))
@@ -860,6 +985,7 @@ function RootCatalogAction({
       openChild={openChild}
       openChildAside={openChildAside}
       refreshProjection={refreshProjection}
+      retireChild={retireChild}
       t={t}
     />
   )
@@ -872,7 +998,7 @@ function RootCatalogAction({
  */
 export function SubagentHeaderLineage({
   lineageSessionId, displayTitle, openTitle,
-  useSessions, useSession, useSessionStatus, openChild, openChildAside, refreshProjection, t,
+  useSessions, useSession, useSessionStatus, openChild, openChildAside, refreshProjection, retireChild, t,
 }: SubagentHeaderLineageProps) {
   const address = useSession(session => session.subagent?.address)
   const parentId = useSessions((state) => {
@@ -883,7 +1009,7 @@ export function SubagentHeaderLineage({
     const summary = state.byId[lineageSessionId]
     return summary?.origin === 'subagent' ? summary.parentId : undefined
   })
-  const shared = { useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, t }
+  const shared = { useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, retireChild, t }
   // Root sessions carry no breadcrumb; their descendant count lives in the
   // header actions band (SubagentCatalogAction).
   if (parentId === undefined) return null

@@ -12,6 +12,7 @@ import SubagentRuntime, {
   SubagentError,
   type SubagentPromptRequestId,
 } from '@deepseek-ai/dsh-subagent'
+import { rejectCompaction, rejectRetirement } from '../src/control.ts'
 import { subagentManager } from './manager-internals.ts'
 import type { PeerId, Principal, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 
@@ -314,5 +315,48 @@ describe('subagent interrupt Remote', () => {
     expect(() => subagents.interruptByUser(CHILD)).toThrow(
       expect.objectContaining({ code: 'gateway/internal', message: 'subagent interrupt failed', details: {} }),
     )
+  })
+})
+
+describe('subagent retirement Remote', () => {
+  const request = { parentSessionId: PARENT, childSessionId: CHILD, retired: true }
+
+  it.each([
+    ['PARENT_NOT_ACTIVE', 'subagent/parent-inactive'],
+    ['NOT_A_DIRECT_CHILD', 'subagent/not-a-child'],
+    ['CHILD_RUNNING', 'subagent/child-running'],
+    ['PERSISTENCE_UNAVAILABLE', 'subagent/delivery-unavailable'],
+  ] as const)('maps %s onto %s', (thrown, code) => {
+    expect(() => rejectRetirement(new SubagentError('refused', thrown), request))
+      .toThrow(expect.objectContaining({ code }))
+  })
+
+  it('maps a refusal outside the retirement vocabulary onto gateway/internal', () => {
+    expect(() => rejectRetirement(new SubagentError('refused', 'NO_PROVIDER'), request))
+      .toThrow(expect.objectContaining({ code: 'gateway/internal' }))
+    expect(() => rejectRetirement(new Error('boom'), request))
+      .toThrow(expect.objectContaining({ code: 'gateway/internal' }))
+  })
+})
+
+describe('subagent compaction failures', () => {
+  it.each([
+    ['CHILD_RUNNING', 'subagent/child-running'],
+    ['NOT_RESUMABLE', 'subagent/not-resumable'],
+    ['CONTINUATION_UNAVAILABLE', 'subagent/not-resumable'],
+    ['UNAUTHORIZED', 'subagent/unauthorized'],
+    ['ACTIVATION_LIMIT_REACHED', 'subagent/delivery-unavailable'],
+    ['PERSISTENCE_UNAVAILABLE', 'subagent/delivery-unavailable'],
+    ['COMPACTION_UNAVAILABLE', 'subagent/compaction-unavailable'],
+  ] as const)('maps %s onto %s', (thrown, code) => {
+    expect(rejectCompaction(new SubagentError('refused', thrown), CHILD))
+      .toMatchObject({ code, details: { childSessionId: CHILD } })
+  })
+
+  it('maps a refusal outside the compaction vocabulary onto subagent/compaction-failed', () => {
+    expect(rejectCompaction(new SubagentError('refused', 'NO_PROVIDER'), CHILD))
+      .toMatchObject({ code: 'subagent/compaction-failed', details: { childSessionId: CHILD, reason: 'refused' } })
+    expect(rejectCompaction(new Error('boom'), CHILD))
+      .toMatchObject({ code: 'subagent/compaction-failed', details: { childSessionId: CHILD, reason: 'boom' } })
   })
 })

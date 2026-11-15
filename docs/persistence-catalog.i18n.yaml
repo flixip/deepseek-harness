@@ -9,8 +9,8 @@
   en: 1387c4505dde2faf
   zh: 48570fa1c13d6910
 /session-persistence-event-catalog/persistence-type-fingerprints:
-  en: 35ffb6107a5fbae2
-  zh: 06ce2128075e157b
+  en: 06bbe3c3ad06db91
+  zh: 7be2316fc5c221d7
 /session-persistence-event-catalog/event-envelope:
   en: 56414ffd00cdc32a
   zh: 6dc11eb013e95e41
@@ -213,8 +213,11 @@
   en: f5d53639dc5afdfc
   zh: 8c553e7397d08832
 /session-persistence-event-catalog/events/subagent/subagent-model-selection-policy-log-only:
-  en: cdf085d18fae747a
-  zh: 83cd5cf56fef4050
+  en: ed29b63d5f6cbef8
+  zh: 642f7e13b1eb19f1
+/session-persistence-event-catalog/events/subagent/subagent-retirement-log-only:
+  en: abfa14afc3fc4cba
+  zh: 7efa15b6105ffcf1
 /session-persistence-event-catalog/events/system:
   en: 8cac41d2fb575975
   zh: 8cac41d2fb575975
@@ -798,8 +801,11 @@
   en: e932f06c949f5f6c
   zh: e932f06c949f5f6c
 /session-persistence-event-catalog/resolved-persistence-types/subagent-model-selection-policy:
-  en: 25ccd80df944ac00
-  zh: 25ccd80df944ac00
+  en: b5d19e6c4816c912
+  zh: b5d19e6c4816c912
+/session-persistence-event-catalog/resolved-persistence-types/subagent-retirement:
+  en: a7de885c08e962c8
+  zh: a7de885c08e962c8
 /session-persistence-event-catalog/resolved-persistence-types/success:
   en: 801923015f7dc7e4
   zh: 801923015f7dc7e4
@@ -1251,8 +1257,11 @@
   en: 8a56ae8e701509b3
   zh: caef4f0223f65470
 /session-persistence-event-catalog/resolved-persistence-types/subagentdescriptordata:
-  en: 2b9c68682eec6f78
-  zh: 8ef5e64326c1eae6
+  en: 1c82726f8be394d2
+  zh: edc3cdb5b8e9e642
+/session-persistence-event-catalog/resolved-persistence-types/subagentretirementevent:
+  en: fb05cc9613bbaab9
+  zh: 438b57d60fff1200
 /session-persistence-event-catalog/resolved-persistence-types/subagentsettledmessagesource:
   en: e6d9113dc09f4098
   zh: 3426e4f2f3cc5612
@@ -2130,8 +2139,11 @@
   en: 2adab4361a5b558d
   zh: 7f2a8da669f9e117
 /session-persistence-event-catalog/resolved-persistence-types/type-subagent-model-selection-policy:
-  en: 9dd6539f4a5d9d16
-  zh: d886630b70a4bce8
+  en: 2cf5fd7c5be225bb
+  zh: e9cf5bc8ada1409f
+/session-persistence-event-catalog/resolved-persistence-types/type-subagent-retirement:
+  en: 2481b2323c6036f6
+  zh: c0e40e822475df2f
 /session-persistence-event-catalog/resolved-persistence-types/type-system-message:
   en: 7fb45f52932f268b
   zh: 5019109b99274589

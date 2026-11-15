@@ -1,5 +1,6 @@
 import { listChildren } from '../src/list-children.ts'
 import { subagentCatalogProjectionDefinition } from '../src/catalog.ts'
+import { setChildRetired } from '../src/retire.ts'
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -141,6 +142,26 @@ describe('direct-child catalog reader', () => {
     expect(children.every(child => Number.isFinite(child.createdAt))).toBe(true)
     expect(listSessions).not.toHaveBeenCalled()
     expect(observeSession).toHaveBeenCalledOnce()
+  })
+
+  it('omits retired children and restores them after the opposite toggle', async () => {
+    const { ctx, parent } = await setup([])
+    for (const id of ['alpha', 'beta', 'gamma']) {
+      parent.session.append('subagent/catalog', {
+        version: 0,
+        childId: SessionId(id),
+        childCreatedAt: 1,
+        mode: 'one-shot',
+      })
+    }
+    const request = { parentSessionId: parent.id, childSessionId: SessionId('beta'), retired: true }
+
+    setChildRetired(ctx, request)
+    expect((await listChildren(ctx, parent.id)).map(entry => entry.id))
+      .toEqual([SessionId('alpha'), SessionId('gamma')])
+    setChildRetired(ctx, { ...request, retired: false })
+    expect((await listChildren(ctx, parent.id)).map(entry => entry.id))
+      .toEqual([SessionId('alpha'), SessionId('beta'), SessionId('gamma')])
   })
 
   it('releases its observation after reading the catalog view', async () => {

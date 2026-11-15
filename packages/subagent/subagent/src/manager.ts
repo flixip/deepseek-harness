@@ -613,6 +613,24 @@ export class SubagentManager {
   }
 
   /**
+   * Materialize one continuable child as an idle Agent for a Host-side
+   * operation that delivers no input. A resident child is returned unchanged;
+   * a cold child is restored under its live tree root and keeps the capacity
+   * slot until the tree drains or the activation is disposed.
+   * @param childId - durable continuable subagent session id.
+   * @param signal - cancellation forwarded to restoration.
+   * @returns the child's live Agent.
+   */
+  async agentForMaintenance(childId: SessionId, signal: AbortSignal): Promise<Agent> {
+    signal.throwIfAborted()
+    const resident = this.resident.get(childId)
+    if (resident !== undefined) return requireLocalActivation(resident).handle.agent
+    using source = await this.observeContinuation(childId, signal)
+    const { root } = await this.resolveCreationAncestry(source, signal)
+    return requireLocalActivation(await this.restoreTarget(root, childId, signal)).handle.agent
+  }
+
+  /**
    * Deliver one host-authored prompt through the target's live subagent tree root.
    * Remote callers must be authorized for the target Session before invoking this operation.
    * @param childId - durable continuable subagent session id.

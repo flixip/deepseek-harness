@@ -96,6 +96,11 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     /** Active-turn duration and latest closed-turn completion for a descriptor-backed subagent session. */
     subagentTiming: SubagentTimingProjection
     /**
+     * Direct children hidden from catalog listings, in the order each last
+     * became retired. Membership and the child Session are unaffected.
+     */
+    subagentRetirement: SessionId[]
+    /**
      * Identity of a descriptor-backed subagent session. `null` ⟺ no valid
      * descriptor (missing, malformed, or unrecognized-version — deliberately
      * undistinguished). The sentinel is deliberately serializable: a
